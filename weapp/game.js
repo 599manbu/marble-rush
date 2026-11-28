@@ -85,9 +85,7 @@ let settingsOpen = false;
 
 /* ================= 玩家资料（头像 / 昵称） ================= */
 let profile = { name: '', avatarUrl: '', auth: false, region: '' };
-const PROVINCES = ['北京', '上海', '天津', '重庆', '河北', '山西', '辽宁', '吉林', '黑龙江', '江苏', '浙江', '安徽',
-  '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '海南', '四川', '贵州', '云南', '陕西', '甘肃', '青海',
-  '台湾', '内蒙古', '广西', '西藏', '宁夏', '新疆', '香港', '澳门'];
+const TENCENT_MAP_KEY = '';   // 填腾讯位置服务 WebService Key（免费申请，见 云开发配置.md）
 let ballName = '';                  // 小球名字（每局可改，赛后恢复）
 const avatarCache = {};
 function genProfileName() {
@@ -109,6 +107,35 @@ function loadProfile() {
   ballName = profile.name;
 }
 function saveProfile() { store.set('mrProfile', profile); }
+// 模糊定位 → 腾讯地图逆地理编码 → 省·市
+function fetchRegion() {
+  if (!wx.getFuzzyLocation) { toast('当前微信版本不支持模糊定位'); return; }
+  wx.getFuzzyLocation({
+    type: 'wgs84',
+    success(res) {
+      if (!TENCENT_MAP_KEY) { toast('请先配置腾讯地图 Key'); return; }
+      wx.request({
+        url: 'https://apis.map.qq.com/ws/geocoder/v1/',
+        data: { location: res.latitude + ',' + res.longitude, key: TENCENT_MAP_KEY },
+        success(r) {
+          const c = r.data && r.data.result && r.data.result.address_component;
+          if (c) {
+            const prov = c.province || '';
+            const city = c.city || '';
+            profile.region = prov + (city && city !== prov ? '·' + city : '');
+            saveProfile();
+            uploadLevelStats();
+            toast('地区已更新：' + profile.region);
+          } else {
+            toast('地区解析失败');
+          }
+        },
+        fail() { toast('地区解析失败，请稍后重试'); },
+      });
+    },
+    fail() { toast('未授权定位，无法获取地区'); },
+  });
+}
 function avatarImg(url) {
   if (!url) return null;
   let im = avatarCache[url];
@@ -129,6 +156,8 @@ function authProfile() {
     if (!profile.region) profile.region = u.city || u.province || '';
     profile.auth = true;
     saveProfile();
+    // 授权后自动获取地区（会再弹一次定位授权）
+    fetchRegion();
     // 授权后立即把当前最快成绩/关卡上传到排行榜
     uploadLevelStats(() => {
       if (screen === 'rank') {

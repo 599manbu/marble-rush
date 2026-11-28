@@ -1,4 +1,12 @@
 {
   "deviceOrientation": "portrait",
-  "openDataContext": "openDataContext"
+  "openDataContext": "openDataContext",
+  "permission": {
+    "scope.userFuzzyLocation": {
+      "desc": "用于在排行榜展示你所在的城市"
+    }
+  },
+  "requiredPrivateInfos": [
+    "getFuzzyLocation"
+  ]
 }
