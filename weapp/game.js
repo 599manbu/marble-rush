@@ -85,7 +85,7 @@ let settingsOpen = false;
 
 /* ================= 玩家资料（头像 / 昵称） ================= */
 let profile = { name: '', avatarUrl: '', auth: false, region: '', rank: 0 };
-const TENCENT_MAP_KEY = '';   // 填腾讯位置服务 WebService Key（免费申请，见 云开发配置.md）
+const TENCENT_MAP_KEY = 'PUTBZ-D54LU-6KEVK-GCFQ4-YP3Y6-A2BRC';   // 腾讯位置服务 WebService Key
 let ballName = '';                  // 小球名字（每局可改，赛后恢复）
 const avatarCache = {};
 function genProfileName() {
