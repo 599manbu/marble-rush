@@ -196,14 +196,17 @@ function draw() {
 
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#8ea6cf';
-    ctx.fillText(kind === 'time'
-      ? (u.region || '未知地区')
-      : ('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : '')), 96, y + 62);
+    ctx.fillText(u.region || '未知地区', 96, y + 62);
 
     ctx.textAlign = 'right';
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillStyle = rank <= 3 ? RINGS[rank - 1] : '#6cd0ff';
-    ctx.fillText(fmt(kind === 'time' ? (u.times && u.times[track]) : u.time), DW - 12, y + 44);
+    if (kind === 'time') {
+      ctx.fillStyle = rank <= 3 ? RINGS[rank - 1] : '#6cd0ff';
+      ctx.fillText(fmt(u.times && u.times[track]), DW - 12, y + 44);
+    } else {
+      ctx.fillStyle = rank <= 3 ? RINGS[rank - 1] : '#ffd54a';
+      ctx.fillText(u.lv + ' 关', DW - 12, y + 44);
+    }
     ctx.textAlign = 'left';
   }
 

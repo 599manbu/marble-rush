@@ -379,6 +379,7 @@ function startInviteRace() {
 /* ================= 全局状态 ================= */
 let state = 'menu';
 let paused = false;
+let booting = true, bootT = 0;    // 进入游戏前的加载界面
 let mode = 'level';              // level | invite | spectate
 let screen = 'menu';             // menu | levels | invite
 let currentLevel = 1;
@@ -2473,13 +2474,18 @@ function drawRankUI() {
     ctx.fillStyle = u.isMe ? '#6cd0ff' : '#e8f0ff';
     ctx.fillText((u.isMe ? u.name + '（我）' : u.name), rx + 90, y + 26);
     ctx.font = '10px sans-serif'; ctx.fillStyle = '#8ea6cf';
-    ctx.fillText(rankKind === 'time'
-      ? (u.region || '未知地区')
-      : ('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : '')), rx + 90, y + 44);
-    ctx.textAlign = 'right'; ctx.font = 'bold 16px sans-serif';
-    ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#6cd0ff';
-    const val = rankKind === 'time' ? u['t_' + timeTrack] : u.best;
-    ctx.fillText(val ? fmtT(val) : '--:--', rx + rw - 12, y + 36);
+    ctx.fillText(u.region || '未知地区', rx + 90, y + 44);
+    ctx.textAlign = 'right';
+    if (rankKind === 'time') {
+      const val = u['t_' + timeTrack];
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#6cd0ff';
+      ctx.fillText(val ? fmtT(val) : '--:--', rx + rw - 12, y + 36);
+    } else {
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#ffd54a';
+      ctx.fillText(u.lv + ' 关', rx + rw - 12, y + 36);
+    }
     ctx.textAlign = 'left';
   };
 
@@ -2891,6 +2897,7 @@ function updateVolume(x) {
   applyVolume(); saveSettings();
 }
 function onTouchStart(x, y, id) {
+  if (booting) return;
   ensureAudio();
   if (settingsOpen) {
     const h = hitTest(x, y);
@@ -2941,11 +2948,40 @@ wx.onTouchEnd(touchEndHandler);
 wx.onTouchCancel(touchEndHandler);
 
 /* ================= 总渲染 ================= */
+function drawBootUI() {
+  const g = ctx.createLinearGradient(0, 0, 0, ch);
+  g.addColorStop(0, '#0b1428'); g.addColorStop(1, '#04060c');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+
+  const cx = cw / 2, cy = ch / 2;
+  const tg = ctx.createLinearGradient(cx - 120, 0, cx + 120, 0);
+  tg.addColorStop(0, '#ffd54a'); tg.addColorStop(0.5, '#ff8a5c'); tg.addColorStop(1, '#6cd0ff');
+  ctx.font = 'bold 36px sans-serif'; ctx.fillStyle = tg;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('赛球弹珠竞速', cx, cy - 60);
+  ctx.font = '12px sans-serif'; ctx.fillStyle = '#8ea6cf';
+  ctx.fillText('MARBLE RUSH', cx, cy - 34);
+
+  const bw = Math.min(280, cw - 100), bh = 12;
+  const bx = cx - bw / 2, by = cy + 4;
+  fillRoundRect(bx, by, bw, bh, 6, 'rgba(20,32,60,0.9)', '#2b3f6b', 1);
+  const p = clamp(bootT / 1.8, 0, 1);
+  if (p > 0.01) {
+    const bg = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+    bg.addColorStop(0, '#ffd54a'); bg.addColorStop(1, '#6cd0ff');
+    fillRoundRect(bx, by, Math.max(6, bw * p), bh, 6, bg);
+  }
+  ctx.font = '11px sans-serif'; ctx.fillStyle = '#9fb6df';
+  ctx.fillText(Math.round(p * 100) + '%', cx, by + 34);
+  ctx.fillStyle = '#66809f';
+  ctx.fillText('正在准备赛道…', cx, by + 56);
+}
 function render() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   clickTargets.length = 0;
   uiHits.length = 0;
   uiScale = 1; uiOX = 0; uiOY = 0;
+  if (booting) { drawBootUI(); return; }
   const bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
   bgGrad.addColorStop(0, '#070b16'); bgGrad.addColorStop(1, '#04060c');
   ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, cw, ch);
@@ -3007,6 +3043,12 @@ function frame(ts) {
   requestAnimationFrame(frame);
   if (!lastTs) lastTs = ts;
   const dt = clamp((ts - lastTs) / 1000, 0, 0.05); lastTs = ts;
+  if (booting) {
+    bootT += dt;
+    if (bootT >= 1.8) { bootT = 1.8; booting = false; }
+    render();
+    return;
+  }
   if (!paused && !backPrompt && !settingsOpen) {
     simTime += dt;
     if (state === 'menu') { menuCam += dt * 80; }
