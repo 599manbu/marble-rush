@@ -600,6 +600,7 @@ function rtWritePresence() {
       data: {
         roomId: rt.roomCode, pid: myPid(), name: rtName(), colorIdx: rt.myColor,
         avatarUrl: profile.avatarUrl || '', rank: profile.rank || 0,
+        vx: 0, vy: 0,
         x: 0, y: 0, finished: false, finishTime: 0, ts: Date.now(), joined: true,
       },
     }).catch(() => {});
@@ -1427,6 +1428,33 @@ function physics(dt) {
           a.vx += kick; c.vx -= kick;
         }
         if (rel > 240 && (a.isPlayer || c.isPlayer)) { sndImpact(rel); spawnSparks((a.x + c.x) / 2, (a.y + c.y) / 2, 4, '#fff'); }
+      }
+    }
+    // 实时对战：本地球与好友球碰撞（好友球只被读取，本地球被推开）
+    if (mode === 'realtime' && remoteStates.length) {
+      for (const b of balls) {
+        if (b.falling !== null) continue;
+        for (const st of remoteStates) {
+          const rx = +st.x, ry = +st.y;
+          if (!rx || !ry) continue;
+          const dx = b.x - rx, dy = b.y - ry, d2 = dx * dx + dy * dy, rr = 2 * R;
+          if (d2 >= rr * rr) continue;
+          const d = Math.sqrt(d2) || 0.001;
+          const nx = dx / d, ny = dy / d, pen = rr - d;
+          b.x += nx * pen; b.y += ny * pen;
+          const svx = +st.vx || 0, svy = +st.vy || 0;
+          const rvx = b.vx - svx, rvy = b.vy - svy;
+          const vn = rvx * nx + rvy * ny;
+          if (vn < 0) {
+            const e = 0.55;
+            b.vx = rvx - (1 + e) * vn * nx + svx;
+            b.vy = rvy - (1 + e) * vn * ny + svy;
+            if (b.isPlayer && -vn > 120) {
+              sndImpact(-vn);
+              spawnSparks((b.x + rx) / 2, (b.y + ry) / 2, 4, '#fff');
+            }
+          }
+        }
       }
     }
   }
