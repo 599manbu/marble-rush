@@ -660,6 +660,7 @@ function rtPushState() {
   const payload = {
     roomId: rt.roomCode, pid: myPid(), name: rtName(), colorIdx: rt.myColor,
     avatarUrl: profile.avatarUrl || '',
+    vx: Math.round(b.vx), vy: Math.round(b.vy),
     x: Math.round(b.x), y: Math.round(b.y),
     finished: b.finished, finishTime: Math.round(b.finishTime * 100) / 100,
     ts: now,
