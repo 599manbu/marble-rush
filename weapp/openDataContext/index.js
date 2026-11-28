@@ -45,8 +45,9 @@ function load() {
   wx.getFriendCloudStorage({
     keyList,
     success(res) {
-      // 未通关（0 关）的玩家不显示在排行榜
-      list = (res.data || []).map(u => parseUser(u, false)).filter(u => u.lv > 0);
+      // 未通关、或未授权（自动生成的“玩家XXXX”）不显示在排行榜
+      list = (res.data || []).map(u => parseUser(u, false))
+        .filter(u => u.lv > 0 && !/^玩家\d{4,6}$/.test(u.nick));
       done();
     },
     fail(e) {

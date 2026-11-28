@@ -2211,6 +2211,7 @@ function uploadGlobalRank(cleared, fastest) {
       data: {
         name: profile.name,
         avatarUrl: profile.avatarUrl || '',
+        auth: true,                         // 只有授权微信的成绩才允许上榜
         lv: cleared,
         best: Math.round((fastest || 0) * 100) / 100,
         updatedAt: Date.now(),
@@ -2228,8 +2229,10 @@ function fetchGlobalRank() {
     col.where({ lv: _.gt(0) }).orderBy('lv', 'desc').orderBy('best', 'asc').limit(GLOBAL_LIMIT).get().then(res => {
       globalRank = (res.data || []).map(d => ({
         name: d.name || '玩家', avatarUrl: d.avatarUrl || '',
+        auth: d.auth === true,
         lv: +d.lv || 0, best: +d.best || 0, isMe: d._id === myPid(),
-      })).filter(u => u.lv > 0 && u.best > 0);
+      })).filter(u => u.lv > 0 && u.best > 0 &&
+        (u.auth || !/^玩家\d{4,6}$/.test(u.name)));   // 未授权的“玩家XXXX”不上榜
       const idx = globalRank.findIndex(u => u.isMe);
       globalSelf.inTop = idx >= 0;
       if (idx >= 0) {

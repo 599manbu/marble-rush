@@ -1,0 +1,9 @@
+{
+  "name": "cleanRanks",
+  "version": "1.0.0",
+  "description": "赛球弹珠竞速 · 清理未授权排行榜记录",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}
