@@ -84,7 +84,7 @@ let settings = { ctrl: 'btn', vol: 0.45, mute: false };
 let settingsOpen = false;
 
 /* ================= 玩家资料（头像 / 昵称） ================= */
-let profile = { name: '', avatarUrl: '', auth: false, region: '' };
+let profile = { name: '', avatarUrl: '', auth: false, region: '', rank: 0 };
 const TENCENT_MAP_KEY = '';   // 填腾讯位置服务 WebService Key（免费申请，见 云开发配置.md）
 let ballName = '';                  // 小球名字（每局可改，赛后恢复）
 const avatarCache = {};
@@ -98,6 +98,7 @@ function loadProfile() {
     profile.avatarUrl = p.avatarUrl || '';
     profile.auth = !!p.auth;
     profile.region = p.region || '';
+    profile.rank = +p.rank || 0;
   }
   // 未授权微信资料时，用固定的“玩家XXXXXX”作为排行榜名字
   if (!profile.name) {
@@ -201,9 +202,9 @@ function drawProfileCard(y) {
     ctx.fillText((profile.name || rtName() || '玩').slice(0, 1), ax + r, ay + r + 1);
   }
   ctx.restore();
-  // 全服前三名：头像框显示在主界面资料卡上
-  if (globalSelf.rank >= 1 && globalSelf.rank <= 3) {
-    drawRankRing(ax + r, ay + r, r, globalSelf.rank);
+  // 全服前三名：头像框跟着头像，常驻显示
+  if (profile.rank >= 1 && profile.rank <= 3) {
+    drawRankRing(ax + r, ay + r, r, profile.rank);
   }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.font = 'bold 15px sans-serif'; ctx.fillStyle = '#e8f0ff';
@@ -345,6 +346,7 @@ function uploadLevelStats(cb) {
       });
     } else done();
   } catch (e) { done(); }
+  setTimeout(refreshMyRank, 1200);
 }
 
 /* ================= 邀请好友（同赛道异步对战） ================= */
@@ -597,7 +599,7 @@ function rtWritePresence() {
     cloudDb.collection('mr_states').doc(id).set({
       data: {
         roomId: rt.roomCode, pid: myPid(), name: rtName(), colorIdx: rt.myColor,
-        avatarUrl: profile.avatarUrl || '',
+        avatarUrl: profile.avatarUrl || '', rank: profile.rank || 0,
         x: 0, y: 0, finished: false, finishTime: 0, ts: Date.now(), joined: true,
       },
     }).catch(() => {});
@@ -611,6 +613,7 @@ function rtWatchStates() {
         const docs = snap.docs || [];
         rt.players = docs.map(d => ({
           pid: d.pid, name: d.name || '玩家', avatarUrl: d.avatarUrl || '',
+          rank: +d.rank || 0,
           isMe: d.pid === myPid(),
         }));
         remoteStates = docs.filter(d => d.pid !== myPid());
@@ -664,6 +667,7 @@ function rtPushState() {
     payload.finishAt = cloudDb.serverDate();   // 服务端时间，跨设备可比
     rt.finishSent = true;
   }
+  payload.rank = profile.rank || 0;
   try {
     cloudDb.collection('mr_states').doc(id).set({ data: payload }).catch(() => {});
   } catch (e) {}
@@ -2225,6 +2229,113 @@ function drawMenuUI() {
   endUILayer();
 }
 
+function drawInviteUI() {
+  ctx.fillStyle = 'rgba(4,8,18,0.78)'; ctx.fillRect(0, 0, cw, ch);
+  beginUILayer(660);
+  const px = 14, py = 10, pw = 402, ph = 640;
+  fillRoundRect(px, py, pw, ph, 18, 'rgba(10,17,34,0.96)', '#2b3f6b', 1);
+  const cx = UI_W / 2;
+  const bx0 = px + 16, bwAll = pw - 32;
+  ctx.font = 'bold 24px sans-serif'; ctx.fillStyle = '#e8f0ff'; ctx.textAlign = 'center';
+  ctx.fillText('邀请好友', cx, 44);
+
+  uiButton(cx - 160, 58, 155, 34, '幽灵对战', rt.tab === 'ghost', 'rt-tab', 'ghost', { font: 13 });
+  uiButton(cx + 5, 58, 155, 34, '实时对战', rt.tab === 'realtime', 'rt-tab', 'realtime', { font: 13 });
+
+  if (rt.tab === 'realtime') {
+    const left = rtLeft();
+    textCentered(rt.status || '创建房间后分享给好友，最多 4 人同场竞速',
+      cx, 116, '12px sans-serif', rt.status ? '#ffd54a' : '#8ea6cf');
+    textCentered('今日剩余 ' + left + ' / ' + RT_DAILY_LIMIT + ' 局', cx, 138, '11px sans-serif', left ? '#7ec9a9' : '#ff8a8a');
+    if (rt.active && rt.roomCode) textCentered('房间号 ' + rt.roomCode + ' · 玩家 ' + rt.players.length + '/4', cx, 160, '12px sans-serif', '#6cd0ff');
+
+    textCentered('房间玩家（点击自己的名字可改名）', cx, 184, '11px sans-serif', '#7e97c4');
+    const shown = rt.players.slice(0, 4);
+    for (let i = 0; i < 4; i++) {
+      const y = 198 + i * 26;
+      const p = shown[i];
+      fillRoundRect(bx0, y, bwAll, 22, 7,
+        p && p.isMe ? 'rgba(108,208,255,0.16)' : 'rgba(13,23,48,0.9)',
+        p && p.isMe ? '#6cd0ff' : '#24365e', 1);
+      if (p) {
+        const aim = avatarImg(p.avatarUrl);
+        const ar = 8;
+        ctx.save();
+        ctx.beginPath(); ctx.arc(bx0 + 12 + ar, y + 11, ar, 0, TAU); ctx.closePath();
+        ctx.fillStyle = '#24365e'; ctx.fill();
+        if (aim && aim.width > 0) { ctx.clip(); ctx.drawImage(aim, bx0 + 12, y + 3, ar * 2, ar * 2); }
+        ctx.restore();
+        if (p.rank >= 1 && p.rank <= 3) drawRankRing(bx0 + 20, y + 11, ar, p.rank);
+      }
+      ctx.textAlign = 'left'; ctx.font = '12px sans-serif';
+      ctx.fillStyle = p ? (p.isMe ? '#6cd0ff' : '#dfe8ff') : '#4a5b7a';
+      ctx.fillText(p ? (p.name + (p.isMe ? '（我）' : '')) : '等待加入…', bx0 + 42, y + 15);
+    }
+
+    textCentered('AI 小球数量' + (rt.host ? '（房主设置）' : '（由房主设置）'), cx, 316, '11px sans-serif', '#7e97c4');
+    for (let i = 0; i <= 5; i++) {
+      const bw = (bwAll - 5 * 6) / 6;
+      uiButton(bx0 + i * (bw + 6), 328, bw, 30, String(i), rt.aiCount === i, rt.host ? 'rt-ai' : 'none', i, { font: 13 });
+    }
+
+    if (rt.active && rt.host) {
+      uiButton(cx - 150, 372, 300, 40, '分享房间卡给好友', false, 'rt-share', null, { radius: 10, font: 14 });
+      uiButton(cx - 150, 420, 300, 48, '开始对战 ▶', true, 'rt-start', null, { bold: true, font: 16, radius: 12 });
+      uiButton(cx - 150, 476, 300, 30, '换一条新赛道（重新建房）', false, 'rt-new', null, { radius: 10, font: 12 });
+      if (!rt.canStart) textCentered('至少 2 人加入后才能开始', cx, 524, '11px sans-serif', '#8ea6cf');
+    } else if (!rt.active) {
+      uiButton(cx - 150, 372, 300, 48, '创建房间并邀请好友', true, 'rt-create', null, { bold: true, font: 16, radius: 12 });
+      textCentered('最多 4 人，每日 ' + RT_DAILY_LIMIT + ' 局', cx, 434, '11px sans-serif', '#66809f');
+    } else {
+      textCentered('等待房主开始…', cx, 380, '12px sans-serif', '#8ea6cf');
+    }
+    uiButton(cx - 70, 552, 140, 38, '返回', false, 'invite-back', null, { font: 14 });
+    endUILayer();
+    return;
+  }
+
+  // ===== 幽灵对战 =====
+  const fromFriend = inviteTime > 0 || ghostSamples.length > 0;
+  textCentered(fromFriend ? '这是好友玩过的赛道 · 挑战好友成绩' : '选好参数后分享邀请卡，同一条赛道比用时',
+    cx, 116, '11px sans-serif', fromFriend ? '#ffd54a' : '#8ea6cf');
+
+  textCentered('赛道长度', cx, 142, '11px sans-serif', '#7e97c4');
+  const lens = [['short', '短 ≈40秒'], ['medium', '中 ≈1分30'], ['long', '长 ≈2分钟'], ['xl', '超长 ≈3分钟']];
+  const lw = (bwAll - 18) / 4;
+  lens.forEach((l, i) => uiButton(bx0 + i * (lw + 6), 154, lw, 30, l[1], lenKey === l[0], 'len', l[0], { font: 11 }));
+
+  textCentered('AI 难度', cx, 198, '11px sans-serif', '#7e97c4');
+  const ais = [['easy', '简单'], ['normal', '普通'], ['hard', '困难'], ['nightmare', '噩梦']];
+  const aw = (bwAll - 18) / 4;
+  ais.forEach((a, i) => uiButton(bx0 + i * (aw + 6), 210, aw, 30, a[1], diffKey === a[0], 'ai', a[0], { font: 11 }));
+
+  textCentered('小球数量', cx, 254, '11px sans-serif', '#7e97c4');
+  const step = bwAll / 10;
+  for (let i = 1; i <= 10; i++) {
+    const ccx = bx0 + step * (i - 0.5), ccy = 274;
+    const on = ballCount === i;
+    ctx.beginPath(); ctx.arc(ccx, ccy, 13, 0, TAU);
+    ctx.fillStyle = on ? 'rgba(28,58,110,0.95)' : 'rgba(13,23,48,0.95)'; ctx.fill();
+    ctx.strokeStyle = on ? '#6cd0ff' : '#33508a'; ctx.lineWidth = on ? 2 : 1; ctx.stroke();
+    ctx.font = '12px sans-serif'; ctx.fillStyle = on ? '#fff' : '#9fb6df';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(i), ccx, ccy + 1);
+    ctx.textBaseline = 'alphabetic';
+    pushHit(ccx - 15, ccy - 15, 30, 30, 'count', i);
+  }
+
+  if (inviteTime > 0) textCentered('好友成绩：' + fmtT(inviteTime), cx, 308, '12px sans-serif', '#6cd0ff');
+  else if (inviteLastTime > 0) textCentered('我的成绩：' + fmtT(inviteLastTime), cx, 308, '12px sans-serif', '#6cd0ff');
+  else textCentered(LENGTHS[lenKey].label + ' · ' + AILVLS[diffKey].label + ' · ' + ballCount + ' 颗球', cx, 308, '12px sans-serif', '#ffe9a8');
+  if (ghostSamples.length) textCentered('好友幽灵已就位 · 比赛中会和它一起跑', cx, 328, '11px sans-serif', '#7ec9a9');
+
+  uiButton(cx - 150, 348, 300, 48, '开始挑战 ▶', true, 'start-invite', null, { bold: true, font: 17, radius: 12 });
+  uiButton(cx - 150, 404, 300, 40, '分享邀请卡给好友', false, 'share-invite', null, { radius: 10, font: 14 });
+  uiButton(cx - 150, 452, 300, 32, '换一条新赛道', false, 'new-invite', null, { radius: 10, font: 12 });
+  uiButton(cx - 70, 496, 140, 38, '返回', false, 'invite-back', null, { font: 14 });
+  endUILayer();
+}
+
 /* ---------- 单人模式分步设置 ---------- */
 function drawSetupUI() {
   ctx.fillStyle = 'rgba(4,8,18,0.78)'; ctx.fillRect(0, 0, cw, ch);
@@ -2355,6 +2466,25 @@ function uploadGlobalRank(cleared, fastest, soloTimes) {
     }).catch(() => {});
   } catch (e) {}
 }
+// 静默刷新自己的关卡榜名次，用于头像框常驻
+function refreshMyRank() {
+  if (!profile.auth || !initCloud() || !cloudDb) return;
+  const col = cloudDb.collection('mr_ranks');
+  const _ = cloudDb.command;
+  col.doc(myPid()).get().then(r => {
+    const d = r.data || {};
+    const lv = +d.lv || 0, best = +d.best || 0;
+    if (lv <= 0 || !best) return null;
+    return Promise.all([
+      col.where({ lv: _.gt(lv) }).count(),
+      col.where({ lv: lv, best: _.lt(best) }).count(),
+    ]);
+  }).then(arr => {
+    if (!arr) return;
+    profile.rank = (arr[0].total || 0) + (arr[1].total || 0) + 1;
+    saveProfile();
+  }).catch(() => {});
+}
 function fetchGlobalRank() {
   if (!initCloud() || !cloudDb) { globalErr = '云开发未初始化'; return; }
   globalLoading = true; globalErr = ''; globalPage = 0;
@@ -2389,6 +2519,7 @@ function fetchGlobalRank() {
         globalSelf.percent = globalTotal ? Math.ceil((idx + 1) / globalTotal * 100) : 0;
         globalSelf.lv = globalRank[idx].lv;
         globalSelf.best = isTime ? globalRank[idx][field] : globalRank[idx].best;
+        if (rankKind === 'level') { profile.rank = globalSelf.rank; saveProfile(); }
       } else {
         col.doc(myPid()).get().then(r => {
           const d = r.data || {};
@@ -2412,6 +2543,7 @@ function fetchGlobalRank() {
             : (arr.total || 0) + 1;
           globalSelf.rank = rank;
           globalSelf.percent = globalTotal ? Math.ceil(rank / globalTotal * 100) : 0;
+          if (rankKind === 'level') { profile.rank = rank; saveProfile(); }
         }).catch(() => {});
       }
       globalLoading = false;
@@ -3165,6 +3297,7 @@ if (wx.login) {
 }
 setupShare();
 initCloud();
+if (profile.auth) refreshMyRank();
 try {
   const lo = wx.getLaunchOptionsSync ? wx.getLaunchOptionsSync() : null;
   parseInvite(lo && lo.query);
