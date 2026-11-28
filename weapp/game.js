@@ -394,6 +394,7 @@ let rt = {
   players: [], aiCount: 3, maxPlayers: 4, name: '', myColor: 0,
   roomWatcher: null, stateWatcher: null, lastPush: 0, finishAt: 0,
   finishSent: false, myFinishAt: 0,
+  spectateName: '', camP: null,
 };
 let rtPendingRoom = '';
 function rtName() {
@@ -437,7 +438,24 @@ function rtLeave() {
   rt.roomCode = ''; rt.docId = ''; rt.status = ''; rt.seed = 0;
   rt.players = []; rt.aiCount = 3;
   rt.finishSent = false; rt.myFinishAt = 0;
+  rt.spectateName = ''; rt.camP = null;
   remoteStates = []; remoteDraws = {};
+}
+// 冲线后观战：镜头跟随还没跑完的好友
+function rtUpdateSpectate() {
+  if (mode !== 'realtime' || state !== 'finishing') { rt.camP = null; return; }
+  const target = remoteStates.find(s => !s.finished);
+  if (!target) { rt.camP = null; rt.spectateName = ''; return; }
+  const ci = ((+target.colorIdx) || 0) % RT_COLORS.length;
+  if (!rt.camP) rt.camP = { x: +target.x || W / 2, y: +target.y || 0, vx: 0, vy: 0, _camY: null, _shake: 0 };
+  rt.camP.x = +target.x || rt.camP.x;
+  rt.camP.y = +target.y || rt.camP.y;
+  rt.camP.color = RT_COLORS[ci];
+  rt.spectateName = target.name || '好友';
+}
+function rtHumansDone() {
+  if (!players[0] || !players[0].finished) return false;
+  return remoteStates.every(s => !!s.finished);
 }
 function toMs(v) {
   if (!v) return 0;
@@ -1477,16 +1495,21 @@ function playerFinished(b) {
   if (rank === 1) spawnConfetti(b.x, b.y);
   if (state !== 'finishing') {
     state = 'finishing';
-    finishWaitEnd = raceTime + (mode === 'realtime' ? 30 : 8);
-    resultsVisible = true;
-    resTitleText = '完赛！';
-    resNoteText = '其余弹珠仍在冲刺，名次实时更新……';
-    for (const j of joys) { j.pid = null; j.dx = j.dy = j.x = j.y = 0; }
-    btnPresses.clear(); syncBtnState();
     if (mode === 'realtime') {
+      // 自己冲线后先观战好友，所有真人跑完才结算
+      finishWaitEnd = raceTime + 180;
+      resultsVisible = false;
+      rtUpdateSpectate();
       setTimeout(rtLoadMyFinishAt, 700);
       setTimeout(rtLoadMyFinishAt, 1600);
+    } else {
+      finishWaitEnd = raceTime + 8;
+      resultsVisible = true;
+      resTitleText = '完赛！';
+      resNoteText = '其余弹珠仍在冲刺，名次实时更新……';
     }
+    for (const j of joys) { j.pid = null; j.dx = j.dy = j.x = j.y = 0; }
+    btnPresses.clear(); syncBtnState();
   }
 }
 function rtLoadMyFinishAt() {
@@ -2988,8 +3011,18 @@ function render() {
     renderView(cw / 2 + 2, 0, cw / 2 - 2, ch, players[1], 1);
     ctx.fillStyle = '#0a1122'; ctx.fillRect(cw / 2 - 4, 0, 8, ch);
     ctx.fillStyle = 'rgba(108,208,255,0.5)'; ctx.fillRect(cw / 2 - 1, 0, 2, ch);
+  } else if (mode === 'realtime' && state === 'finishing' && !resultsVisible && rt.camP) {
+    renderView(0, 0, cw, ch, rt.camP, 0);
   } else {
     renderView(0, 0, cw, ch, players[0], 0);
+  }
+  if (mode === 'realtime' && state === 'finishing' && !resultsVisible) {
+    const label = '你已完赛 · 观战中：' + (rt.spectateName || '等待好友冲线');
+    ctx.fillStyle = 'rgba(8,14,28,0.72)';
+    pathRoundRect(cw / 2 - 150, 44, 300, 30, 15); ctx.fill();
+    ctx.strokeStyle = 'rgba(108,208,255,0.5)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.font = '12px sans-serif'; ctx.fillStyle = '#cfefff'; ctx.textAlign = 'center';
+    ctx.fillText(label, cw / 2, 64);
   }
   drawMinimap();
   drawBrand();
@@ -3050,8 +3083,11 @@ function frame(ts) {
       }
       if (mode === 'realtime') rtPushState();
       if (state === 'finishing') {
+        if (mode === 'realtime') rtUpdateSpectate();
         if (mode !== 'spectate' && raceTime - lastResUpdate > 0.25) { renderResults(false); lastResUpdate = raceTime; }
-        const done = mode === 'spectate' ? balls.every(x => x.finished) : players.every(p => p.finished);
+        const done = mode === 'realtime' ? rtHumansDone()
+          : mode === 'spectate' ? balls.every(x => x.finished)
+          : players.every(p => p.finished);
         if (done || raceTime > finishWaitEnd) renderResults(true);
       }
     }
