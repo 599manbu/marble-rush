@@ -2216,10 +2216,9 @@ function drawMenuUI() {
   pushHit(sbx, sby, sbw, 52,
     mode === 'level' ? 'open-levels' : mode === 'invite' ? 'open-invite' : 'setup-open');
 
-  const lbw = 118, lby = sby + 68;
-  uiButton(cx - 185, lby, lbw, 34, '设置', false, 'open-settings', null, { font: 13 });
-  uiButton(cx - 59, lby, lbw, 34, '排行榜', false, 'open-rank', null, { font: 13 });
-  uiButton(cx + 67, lby, lbw, 34, '分享好友', false, 'share', null, { font: 13 });
+  const lbw = 140, lby = sby + 68;
+  uiButton(cx - 145, lby, lbw, 34, '设置', false, 'open-settings', null, { font: 13 });
+  uiButton(cx + 5, lby, lbw, 34, '排行榜', false, 'open-rank', null, { font: 13 });
 
   textCentered(bestText(), cx, sby + 126, '12px sans-serif', '#7e97c4');
   drawProfileCard(660);
