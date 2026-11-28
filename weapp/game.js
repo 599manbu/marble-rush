@@ -84,7 +84,10 @@ let settings = { ctrl: 'btn', vol: 0.45, mute: false };
 let settingsOpen = false;
 
 /* ================= 玩家资料（头像 / 昵称） ================= */
-let profile = { name: '', avatarUrl: '', auth: false };
+let profile = { name: '', avatarUrl: '', auth: false, region: '' };
+const PROVINCES = ['北京', '上海', '天津', '重庆', '河北', '山西', '辽宁', '吉林', '黑龙江', '江苏', '浙江', '安徽',
+  '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '海南', '四川', '贵州', '云南', '陕西', '甘肃', '青海',
+  '台湾', '内蒙古', '广西', '西藏', '宁夏', '新疆', '香港', '澳门'];
 let ballName = '';                  // 小球名字（每局可改，赛后恢复）
 const avatarCache = {};
 function genProfileName() {
@@ -96,6 +99,7 @@ function loadProfile() {
     profile.name = p.name || '';
     profile.avatarUrl = p.avatarUrl || '';
     profile.auth = !!p.auth;
+    profile.region = p.region || '';
   }
   // 未授权微信资料时，用固定的“玩家XXXXXX”作为排行榜名字
   if (!profile.name) {
@@ -122,6 +126,7 @@ function authProfile() {
     if (!u) return;
     if (u.nickName) profile.name = u.nickName;
     if (u.avatarUrl) profile.avatarUrl = u.avatarUrl;
+    if (!profile.region) profile.region = u.city || u.province || '';
     profile.auth = true;
     saveProfile();
     // 授权后立即把当前最快成绩/关卡上传到排行榜
@@ -177,10 +182,13 @@ function drawProfileCard(y) {
   const soloBest = +store.get('mrSoloBest', 0) || 0;
   ctx.font = '11px sans-serif'; ctx.fillStyle = '#8ea6cf';
   ctx.fillText('单人历史最快：' + (soloBest ? fmtT(soloBest) : '--:--.-'), ax + r * 2 + 12, y + 52);
-  ctx.textAlign = 'right'; ctx.fillStyle = '#6cd0ff'; ctx.font = '11px sans-serif';
-  ctx.fillText(profile.avatarUrl ? '点击刷新' : '点击授权微信头像', px + pw - 12, y + 52);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#9fb6df'; ctx.font = '11px sans-serif';
+  ctx.fillText('地区：' + (profile.region || '未设置'), px + pw - 12, y + 32);
+  ctx.fillStyle = '#6cd0ff';
+  ctx.fillText(profile.avatarUrl ? '点击刷新头像' : '点击授权微信头像', px + pw - 12, y + 52);
   ctx.textAlign = 'left';
   pushHit(px, y, pw, h, 'profile-auth');
+  pushHit(px + pw - 130, y + 16, 118, 24, 'region-pick');   // 地区优先
 }
 function loadSettings() {
   const s = store.get('marbleSettings', null);
@@ -292,6 +300,7 @@ function uploadLevelStats(cb) {
         KVDataList: [
           { key: 'lv', value: String(cleared) },
           { key: 'best', value: String(Math.round(fastest * 100) / 100) },
+          { key: 'reg', value: profile.region || '' },
         ],
         success: done,
         fail(e) { try { console.log('setUserCloudStorage fail', e); } catch (err) {} done(); },
@@ -2156,6 +2165,27 @@ function drawSetupUI() {
   endUILayer();
 }
 
+/* ---------- 地区选择 ---------- */
+function drawRegionUI() {
+  ctx.fillStyle = 'rgba(4,8,18,0.78)'; ctx.fillRect(0, 0, cw, ch);
+  beginUILayer(650);
+  const px = 14, py = 10, pw = 402, ph = 630;
+  fillRoundRect(px, py, pw, ph, 18, 'rgba(10,17,34,0.96)', '#2b3f6b', 1);
+  const cx = UI_W / 2;
+  ctx.font = 'bold 24px sans-serif'; ctx.fillStyle = '#e8f0ff'; ctx.textAlign = 'center';
+  ctx.fillText('选择地区', cx, 48);
+  textCentered('排行榜会显示这个地区', cx, 74, '11px sans-serif', '#8ea6cf');
+
+  const cols = 3, gapX = 8, cellH = 36, cellW = (pw - 32 - gapX * (cols - 1)) / cols;
+  PROVINCES.forEach((p, i) => {
+    const r = Math.floor(i / cols), c = i % cols;
+    const x = px + 16 + c * (cellW + gapX), y = 92 + r * 40;
+    uiButton(x, y, cellW, cellH, p, profile.region === p, 'region-set', p, { font: 12, radius: 8 });
+  });
+  uiButton(cx - 70, 580, 140, 34, '返回', false, 'region-back', null, { font: 14 });
+  endUILayer();
+}
+
 /* ---------- 关卡选择界面 ---------- */
 function drawLevelsUI() {
   ctx.fillStyle = 'rgba(4,8,18,0.78)'; ctx.fillRect(0, 0, cw, ch);
@@ -2211,6 +2241,7 @@ function uploadGlobalRank(cleared, fastest) {
       data: {
         name: profile.name,
         avatarUrl: profile.avatarUrl || '',
+        region: profile.region || '',
         auth: true,                         // 只有授权微信的成绩才允许上榜
         lv: cleared,
         best: Math.round((fastest || 0) * 100) / 100,
@@ -2228,7 +2259,7 @@ function fetchGlobalRank() {
     col.where({ lv: _.gt(0) }).count().then(c => { globalTotal = c.total || 0; }).catch(() => {});
     col.where({ lv: _.gt(0) }).orderBy('lv', 'desc').orderBy('best', 'asc').limit(GLOBAL_LIMIT).get().then(res => {
       globalRank = (res.data || []).map(d => ({
-        name: d.name || '玩家', avatarUrl: d.avatarUrl || '',
+        name: d.name || '玩家', avatarUrl: d.avatarUrl || '', region: d.region || '',
         auth: d.auth === true,
         lv: +d.lv || 0, best: +d.best || 0, isMe: d._id === myPid(),
       })).filter(u => u.lv > 0 && u.best > 0 &&
@@ -2343,7 +2374,7 @@ function drawRankUI() {
         ctx.fillStyle = u.isMe ? '#6cd0ff' : '#e8f0ff';
         ctx.fillText(u.isMe ? u.name + '（我）' : u.name, rx + 92, y + 38);
         ctx.font = '11px sans-serif'; ctx.fillStyle = '#8ea6cf';
-        ctx.fillText('已通关 ' + u.lv + ' 关', rx + 92, y + 58);
+        ctx.fillText('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : ''), rx + 92, y + 58);
         ctx.textAlign = 'right'; ctx.font = 'bold 16px sans-serif';
         ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#6cd0ff';
         ctx.fillText(u.best ? fmtT(u.best) : '--:--', rx + rw - 12, y + 42);
@@ -2729,6 +2760,14 @@ function handleUIHit(h, x, y) {
       startRace(false);
       return true;
     case 'profile-auth': authProfile(); return true;
+    case 'region-pick': screen = 'region'; return true;
+    case 'region-set':
+      profile.region = h.data;
+      saveProfile();
+      uploadLevelStats();
+      screen = 'menu';
+      return true;
+    case 'region-back': screen = 'menu'; return true;
     case 'setup-back':
       screen = screen === 'setup1' ? 'menu' : screen === 'setup2' ? 'setup1' : 'setup2';
       return true;
@@ -2940,6 +2979,7 @@ function render() {
     else if (screen === 'invite') drawInviteUI();
     else if (screen === 'rank') drawRankUI();
     else if (screen === 'setup1' || screen === 'setup2' || screen === 'setup3') drawSetupUI();
+    else if (screen === 'region') drawRegionUI();
     else drawMenuUI();
   }
   if (resultsVisible && !settingsOpen) drawResultsUI();

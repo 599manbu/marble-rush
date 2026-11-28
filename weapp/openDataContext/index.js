@@ -19,10 +19,12 @@ function parseUser(u, isSelf) {
     if (kv.key === 'best') time = parseFloat(kv.value) || 0;
     else if (kv.key === 'time' && !time) time = parseFloat(kv.value) || 0;   // 兼容旧字段
   });
+  let region = '';
+  (u.KVDataList || []).forEach(kv => { if (kv.key === 'reg') region = kv.value || ''; });
   return {
     nick: isSelf ? '我' : (u.nickname || '好友'),
     avatar: u.avatarUrl || '',
-    lv, time, isSelf: !!isSelf,
+    lv, time, region, isSelf: !!isSelf,
   };
 }
 function sortList() {
@@ -40,7 +42,7 @@ function load() {
   loading = true; failed = '';
   let left = 2;
   const done = () => { if (--left <= 0) { mergeSelf(); draw(); } };
-  const keyList = ['lv', 'best', 'time'];
+  const keyList = ['lv', 'best', 'time', 'reg'];
 
   wx.getFriendCloudStorage({
     keyList,
@@ -172,7 +174,7 @@ function draw() {
 
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#8ea6cf';
-    ctx.fillText('已通关 ' + u.lv + ' 关', 96, y + 62);
+    ctx.fillText('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : ''), 96, y + 62);
 
     ctx.textAlign = 'right';
     ctx.font = 'bold 16px sans-serif';
