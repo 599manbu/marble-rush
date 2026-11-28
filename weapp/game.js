@@ -393,6 +393,7 @@ let rt = {
   roomCode: '', docId: '', status: '', seed: 0,
   players: [], aiCount: 3, maxPlayers: 4, name: '', myColor: 0,
   roomWatcher: null, stateWatcher: null, lastPush: 0, finishAt: 0,
+  finishSent: false, myFinishAt: 0,
 };
 let rtPendingRoom = '';
 function rtName() {
@@ -435,7 +436,16 @@ function rtLeave() {
   rt.active = false; rt.host = false; rt.started = false; rt.canStart = false;
   rt.roomCode = ''; rt.docId = ''; rt.status = ''; rt.seed = 0;
   rt.players = []; rt.aiCount = 3;
+  rt.finishSent = false; rt.myFinishAt = 0;
   remoteStates = []; remoteDraws = {};
+}
+function toMs(v) {
+  if (!v) return 0;
+  if (typeof v === 'number') return v;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === 'string') return Date.parse(v) || 0;
+  if (v.$date) return new Date(v.$date).getTime();
+  return 0;
 }
 function rtShareRoom() {
   try {
@@ -564,6 +574,8 @@ function rtStartRace(seedVal, delayMs) {
     return;
   }
   rt.started = true;
+  rt.finishSent = false;
+  rt.myFinishAt = 0;
   rtConsume();
   seed = seedVal || (Math.random() * 1e9) | 0;
   mode = 'realtime';
@@ -582,17 +594,21 @@ function rtPushState() {
   rt.lastPush = now;
   const b = players[0];
   if (!b) return;
+  if (b.finished && rt.finishSent) return;      // 冲线后只写一次服务器时间
   const id = rt.roomCode + '_' + myPid();
+  const payload = {
+    roomId: rt.roomCode, pid: myPid(), name: rtName(), colorIdx: rt.myColor,
+    avatarUrl: profile.avatarUrl || '',
+    x: Math.round(b.x), y: Math.round(b.y),
+    finished: b.finished, finishTime: Math.round(b.finishTime * 100) / 100,
+    ts: now,
+  };
+  if (b.finished) {
+    payload.finishAt = cloudDb.serverDate();   // 服务端时间，跨设备可比
+    rt.finishSent = true;
+  }
   try {
-    cloudDb.collection('mr_states').doc(id).set({
-      data: {
-        roomId: rt.roomCode, pid: myPid(), name: rtName(), colorIdx: rt.myColor,
-        avatarUrl: profile.avatarUrl || '',
-        x: Math.round(b.x), y: Math.round(b.y),
-        finished: b.finished, finishTime: Math.round(b.finishTime * 100) / 100,
-        ts: now,
-      },
-    }).catch(() => {});
+    cloudDb.collection('mr_states').doc(id).set({ data: payload }).catch(() => {});
   } catch (e) {}
 }
 const RT_COLORS = ['#6cd0ff', '#ff9d3d', '#b06cff', '#52e0a0'];
@@ -628,17 +644,22 @@ function resultsList() {
   const list = balls.map(b => ({
     name: b.name, color: b.color, finished: b.finished,
     finishTime: b.finishTime, falls: b.falls, isPlayer: b.isPlayer,
+    finishAt: b.isPlayer ? rt.myFinishAt : 0,
   }));
   remoteStates.forEach(st => {
     list.push({
       name: st.name || '玩家',
       color: RT_COLORS[((+st.colorIdx) || 0) % RT_COLORS.length],
       finished: !!st.finished, finishTime: +st.finishTime || 0,
-      falls: 0, isPlayer: false,
+      falls: 0, isPlayer: false, finishAt: toMs(st.finishAt),
     });
   });
   list.sort((a, b) => {
-    if (a.finished && b.finished) return a.finishTime - b.finishTime;
+    if (a.finished && b.finished) {
+      // 优先用服务器时间判定先后，保证两台设备结果一致
+      if (a.finishAt && b.finishAt) return a.finishAt - b.finishAt;
+      return a.finishTime - b.finishTime;
+    }
     if (a.finished) return -1;
     if (b.finished) return 1;
     return (b.y || 0) - (a.y || 0);
@@ -1462,7 +1483,21 @@ function playerFinished(b) {
     resNoteText = '其余弹珠仍在冲刺，名次实时更新……';
     for (const j of joys) { j.pid = null; j.dx = j.dy = j.x = j.y = 0; }
     btnPresses.clear(); syncBtnState();
+    if (mode === 'realtime') {
+      setTimeout(rtLoadMyFinishAt, 700);
+      setTimeout(rtLoadMyFinishAt, 1600);
+    }
   }
+}
+function rtLoadMyFinishAt() {
+  if (mode !== 'realtime' || !cloudDb || !rt.roomCode) return;
+  const id = rt.roomCode + '_' + myPid();
+  try {
+    cloudDb.collection('mr_states').doc(id).get().then(r => {
+      const v = toMs(r.data && r.data.finishAt);
+      if (v) rt.myFinishAt = v;
+    }).catch(() => {});
+  } catch (e) {}
 }
 function renderResults(final) {
   const st = resultsList();
@@ -1500,18 +1535,20 @@ function renderResults(final) {
       if (players[0].finished && players[0].finishTime > levelPar(currentLevel))
         resNoteText += ' 超过本关标准时间 ' + fmtT(levelPar(currentLevel)) + '，本次不计入排行榜。';
     } else if (mode === 'realtime') {
-      const p = players[0];
-      const t = p.finished ? p.finishTime : 0;
-      const times = rtRemoteFinishTimes();
-      const best = times.length ? Math.min.apply(null, times) : 0;
-      if (t > 0 && best > 0) {
-        const diff = Math.abs(t - best);
-        if (t <= best) {
+      const list = resultsList();
+      const myIdx = list.findIndex(x => x.isPlayer);
+      const my = myIdx >= 0 ? list[myIdx] : null;
+      const t = my ? (my.finishTime || 0) : 0;
+      const others = list.filter(x => !x.isPlayer && x.finished && x.finishTime > 0);
+      if (myIdx >= 0 && t > 0) {
+        if (myIdx === 0) {
           resTitleText = '🏆 你赢了！';
-          resNoteText = '你的用时 ' + fmtT(t) + '，最快对手 ' + fmtT(best) + '，快了 ' + fmtT(diff);
+          resNoteText = '你第 1 名，用时 ' + fmtT(t);
         } else {
+          const best = others.length ? Math.min.apply(null, others.map(o => o.finishTime)) : 0;
           resTitleText = '惜败！';
-          resNoteText = '你的用时 ' + fmtT(t) + '，最快对手 ' + fmtT(best) + '，慢了 ' + fmtT(diff);
+          resNoteText = '你第 ' + (myIdx + 1) + ' 名，用时 ' + fmtT(t)
+            + (best ? '，最快对手 ' + fmtT(best) : '');
         }
       } else {
         resTitleText = '对局结束';
