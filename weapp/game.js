@@ -183,12 +183,11 @@ function drawProfileCard(y) {
   ctx.font = '11px sans-serif'; ctx.fillStyle = '#8ea6cf';
   ctx.fillText('单人历史最快：' + (soloBest ? fmtT(soloBest) : '--:--.-'), ax + r * 2 + 12, y + 52);
   ctx.textAlign = 'right'; ctx.fillStyle = '#9fb6df'; ctx.font = '11px sans-serif';
-  ctx.fillText('地区：' + (profile.region || '未设置'), px + pw - 12, y + 32);
+  ctx.fillText('地区：' + (profile.region || '授权后自动获取'), px + pw - 12, y + 32);
   ctx.fillStyle = '#6cd0ff';
-  ctx.fillText(profile.avatarUrl ? '点击刷新头像' : '点击授权微信头像', px + pw - 12, y + 52);
+  ctx.fillText(profile.avatarUrl ? '点击刷新微信资料' : '点击授权微信资料', px + pw - 12, y + 52);
   ctx.textAlign = 'left';
   pushHit(px, y, pw, h, 'profile-auth');
-  pushHit(px + pw - 130, y + 16, 118, 24, 'region-pick');   // 地区优先
 }
 function loadSettings() {
   const s = store.get('marbleSettings', null);
@@ -2769,14 +2768,6 @@ function handleUIHit(h, x, y) {
       startRace(false);
       return true;
     case 'profile-auth': authProfile(); return true;
-    case 'region-pick': screen = 'region'; return true;
-    case 'region-set':
-      profile.region = h.data;
-      saveProfile();
-      uploadLevelStats();
-      screen = 'menu';
-      return true;
-    case 'region-back': screen = 'menu'; return true;
     case 'setup-back':
       screen = screen === 'setup1' ? 'menu' : screen === 'setup2' ? 'setup1' : 'setup2';
       return true;
@@ -3030,7 +3021,6 @@ function render() {
     else if (screen === 'invite') drawInviteUI();
     else if (screen === 'rank') drawRankUI();
     else if (screen === 'setup1' || screen === 'setup2' || screen === 'setup3') drawSetupUI();
-    else if (screen === 'region') drawRegionUI();
     else drawMenuUI();
   }
   if (resultsVisible && !settingsOpen) drawResultsUI();
