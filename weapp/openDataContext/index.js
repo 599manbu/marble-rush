@@ -7,7 +7,19 @@ const DW = 382, DH = 520;          // 设计尺寸（主域按此比例绘制）
 let list = [];
 let selfData = null;
 let page = 0;
+let kind = 'level';       // level | time
+let track = 'short';
 let visible = false;
+
+function viewList() {
+  const arr = list.filter(u => kind === 'level'
+    ? u.lv > 0
+    : (u.times && u.times[track] > 0));
+  arr.sort((a, b) => kind === 'level'
+    ? ((b.lv - a.lv) || ((a.time || 1e9) - (b.time || 1e9)))
+    : (a.times[track] - b.times[track]));
+  return arr;
+}
 let loading = false;
 let failed = '';
 const imgCache = {};
@@ -20,11 +32,18 @@ function parseUser(u, isSelf) {
     else if (kv.key === 'time' && !time) time = parseFloat(kv.value) || 0;   // 兼容旧字段
   });
   let region = '';
-  (u.KVDataList || []).forEach(kv => { if (kv.key === 'reg') region = kv.value || ''; });
+  const times = { short: 0, medium: 0, long: 0, xl: 0 };
+  (u.KVDataList || []).forEach(kv => {
+    if (kv.key === 'reg') region = kv.value || '';
+    if (kv.key === 't_short') times.short = parseFloat(kv.value) || 0;
+    if (kv.key === 't_medium') times.medium = parseFloat(kv.value) || 0;
+    if (kv.key === 't_long') times.long = parseFloat(kv.value) || 0;
+    if (kv.key === 't_xl') times.xl = parseFloat(kv.value) || 0;
+  });
   return {
     nick: isSelf ? '我' : (u.nickname || '好友'),
     avatar: u.avatarUrl || '',
-    lv, time, region, isSelf: !!isSelf,
+    lv, time, region, times, isSelf: !!isSelf,
   };
 }
 function sortList() {
@@ -49,7 +68,8 @@ function load() {
     success(res) {
       // 未通关、或未授权（自动生成的“玩家XXXX”）不显示在排行榜
       list = (res.data || []).map(u => parseUser(u, false))
-        .filter(u => u.lv > 0 && !/^玩家\d{4,6}$/.test(u.nick));
+        .filter(u => !/^玩家\d{4,6}$/.test(u.nick) &&
+          (u.lv > 0 || u.times.short > 0 || u.times.medium > 0 || u.times.long > 0 || u.times.xl > 0));
       done();
     },
     fail(e) {
@@ -99,7 +119,8 @@ function draw() {
   ctx.save();
   ctx.scale(scaleX, scaleY);
 
-  if (failed && !list.length) {
+  const arr = viewList();
+  if (failed && !arr.length) {
     ctx.fillStyle = '#8ea6cf';
     ctx.font = '13px sans-serif';
     ctx.textAlign = 'center';
@@ -110,11 +131,12 @@ function draw() {
     ctx.restore();
     return;
   }
-  if (!list.length) {
+  if (!arr.length) {
     ctx.fillStyle = '#8ea6cf';
     ctx.font = '13px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(loading ? '正在读取好友数据…' : '还没有好友上榜', DW / 2, DH / 2 - 10);
+    ctx.fillText(loading ? '正在读取好友数据…'
+      : (kind === 'time' ? '该赛道还没有噩梦单人记录' : '还没有好友上榜'), DW / 2, DH / 2 - 10);
     if (!loading) {
       ctx.fillStyle = '#66809f';
       ctx.font = '11px sans-serif';
@@ -125,10 +147,10 @@ function draw() {
   }
 
   const PAGE_SIZE = 5, rowH = 90;
-  const pageCount = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(arr.length / PAGE_SIZE));
   page = Math.max(0, Math.min(page, pageCount - 1));
   const start = page * PAGE_SIZE;
-  const shown = list.slice(start, start + PAGE_SIZE);
+  const shown = arr.slice(start, start + PAGE_SIZE);
   const RINGS = ['#ffd54a', '#dfe8ff', '#cd8b45'];
 
   for (let i = 0; i < shown.length; i++) {
@@ -174,12 +196,14 @@ function draw() {
 
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#8ea6cf';
-    ctx.fillText('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : ''), 96, y + 62);
+    ctx.fillText(kind === 'time'
+      ? (u.region || '未知地区')
+      : ('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : '')), 96, y + 62);
 
     ctx.textAlign = 'right';
     ctx.font = 'bold 16px sans-serif';
     ctx.fillStyle = rank <= 3 ? RINGS[rank - 1] : '#6cd0ff';
-    ctx.fillText(fmt(u.time), DW - 12, y + 44);
+    ctx.fillText(fmt(kind === 'time' ? (u.times && u.times[track]) : u.time), DW - 12, y + 44);
     ctx.textAlign = 'left';
   }
 
@@ -195,6 +219,8 @@ wx.onMessage(msg => {
   if (msg.type === 'show') {
     visible = true;
     page = msg.page || 0;
+    kind = msg.kind || 'level';
+    track = msg.track || 'short';
     if (msg.width && msg.height && (sharedCanvas.width !== msg.width || sharedCanvas.height !== msg.height)) {
       sharedCanvas.width = msg.width;
       sharedCanvas.height = msg.height;
@@ -205,6 +231,11 @@ wx.onMessage(msg => {
   } else if (msg.type === 'refresh') {
     load();
   } else if (msg.type === 'page') {
+    page = Math.max(0, +msg.page || 0);
+    draw();
+  } else if (msg.type === 'view') {
+    kind = msg.kind || 'level';
+    track = msg.track || 'short';
     page = Math.max(0, +msg.page || 0);
     draw();
   }

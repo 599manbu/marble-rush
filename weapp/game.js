@@ -291,9 +291,15 @@ function uploadLevelStats(cb) {
     cleared++;
     if (!fastest || t < fastest) fastest = t;
   }
+  // 噩梦难度的 4 条赛道单人最佳
+  const soloTimes = {};
+  ['short', 'medium', 'long', 'xl'].forEach(k => {
+    const v = +store.get('marbleBest_' + k + '_nightmare', 0) || 0;
+    if (v > 0) soloTimes[k] = Math.round(v * 100) / 100;
+  });
   const done = () => { if (cb) cb(); };
-  if (cleared <= 0 || !fastest) { done(); return; }
-  uploadGlobalRank(cleared, fastest);
+  if (cleared <= 0 && !Object.keys(soloTimes).length) { done(); return; }
+  uploadGlobalRank(cleared, fastest, soloTimes);
   try {
     if (wx.setUserCloudStorage) {
       wx.setUserCloudStorage({
@@ -301,6 +307,10 @@ function uploadLevelStats(cb) {
           { key: 'lv', value: String(cleared) },
           { key: 'best', value: String(Math.round(fastest * 100) / 100) },
           { key: 'reg', value: profile.region || '' },
+          { key: 't_short', value: String(soloTimes.short || 0) },
+          { key: 't_medium', value: String(soloTimes.medium || 0) },
+          { key: 't_long', value: String(soloTimes.long || 0) },
+          { key: 't_xl', value: String(soloTimes.xl || 0) },
         ],
         success: done,
         fail(e) { try { console.log('setUserCloudStorage fail', e); } catch (err) {} done(); },
@@ -796,6 +806,9 @@ let rankFrom = 'menu';
 function levelPar(lv) { return 90 + (clamp(lv, 1, MAX_LEVEL) - 1) * 0.6; }
 let setupMode = 'solo';           // 分步设置来自哪个模式
 let pendingRank = false;          // 授权成功后自动进入排行榜
+let rankKind = 'level';           // level | time
+let timeTrack = 'short';          // short | medium | long | xl
+const TIME_TRACKS = [['short', '短道'], ['medium', '中道'], ['long', '长道'], ['xl', '超长']];
 let rankTab = 'friends';          // friends | global
 let globalRank = [], globalLoading = false, globalErr = '';
 let globalTotal = 0, globalPage = 0, globalSelf = { rank: 0, percent: 0, inTop: false, lv: 0, best: 0 };
@@ -1605,6 +1618,7 @@ function renderResults(final) {
       if (p.finished) {
         const soloPrev = +store.get('mrSoloBest', 0) || 0;
         if (!soloPrev || p.finishTime < soloPrev) store.set('mrSoloBest', p.finishTime);
+        if (diffKey === 'nightmare') uploadLevelStats();
       }
     }
     resultsVisible = true;
@@ -2293,8 +2307,7 @@ function drawLevelsUI() {
 }
 
 /* ---------- 好友排行榜界面 ---------- */
-function uploadGlobalRank(cleared, fastest) {
-  if (cleared <= 0 || !fastest) return;
+function uploadGlobalRank(cleared, fastest, soloTimes) {
   if (!initCloud() || !cloudDb) return;
   try {
     cloudDb.collection('mr_ranks').doc(myPid()).set({
@@ -2305,6 +2318,10 @@ function uploadGlobalRank(cleared, fastest) {
         auth: true,                         // 只有授权微信的成绩才允许上榜
         lv: cleared,
         best: Math.round((fastest || 0) * 100) / 100,
+        t_short: (soloTimes && soloTimes.short) || 0,
+        t_medium: (soloTimes && soloTimes.medium) || 0,
+        t_long: (soloTimes && soloTimes.long) || 0,
+        t_xl: (soloTimes && soloTimes.xl) || 0,
         updatedAt: Date.now(),
       },
     }).catch(() => {});
@@ -2316,35 +2333,55 @@ function fetchGlobalRank() {
   try {
     const col = cloudDb.collection('mr_ranks');
     const _ = cloudDb.command;
-    col.where({ lv: _.gt(0) }).count().then(c => { globalTotal = c.total || 0; }).catch(() => {});
-    col.where({ lv: _.gt(0) }).orderBy('lv', 'desc').orderBy('best', 'asc').limit(GLOBAL_LIMIT).get().then(res => {
+    const field = 't_' + timeTrack;
+    const isTime = rankKind === 'time';
+    const whereCond = isTime ? { [field]: _.gt(0) } : { lv: _.gt(0) };
+    const orderField = isTime ? field : 'lv';
+    const orderDir = isTime ? 'asc' : 'desc';
+
+    col.where(whereCond).count().then(c => { globalTotal = c.total || 0; }).catch(() => {});
+    col.where(whereCond).orderBy(orderField, orderDir).limit(GLOBAL_LIMIT).get().then(res => {
       globalRank = (res.data || []).map(d => ({
         name: d.name || '玩家', avatarUrl: d.avatarUrl || '', region: d.region || '',
         auth: d.auth === true,
-        lv: +d.lv || 0, best: +d.best || 0, isMe: d._id === myPid(),
-      })).filter(u => u.lv > 0 && u.best > 0 &&
-        (u.auth || !/^玩家\d{4,6}$/.test(u.name)));   // 未授权的“玩家XXXX”不上榜
+        lv: +d.lv || 0, best: +d.best || 0,
+        t_short: +d.t_short || 0, t_medium: +d.t_medium || 0,
+        t_long: +d.t_long || 0, t_xl: +d.t_xl || 0,
+        isMe: d._id === myPid(),
+      })).filter(u => (u.auth || !/^玩家\d{4,6}$/.test(u.name)) &&
+        (isTime ? u[field] > 0 : (u.lv > 0 && u.best > 0)));
+
+      if (isTime) globalRank.sort((a, b) => a[field] - b[field]);
+      else globalRank.sort((a, b) => (b.lv - a.lv) || ((a.best || 1e9) - (b.best || 1e9)));
+
       const idx = globalRank.findIndex(u => u.isMe);
       globalSelf.inTop = idx >= 0;
       if (idx >= 0) {
         globalSelf.rank = idx + 1;
         globalSelf.percent = globalTotal ? Math.ceil((idx + 1) / globalTotal * 100) : 0;
         globalSelf.lv = globalRank[idx].lv;
-        globalSelf.best = globalRank[idx].best;
+        globalSelf.best = isTime ? globalRank[idx][field] : globalRank[idx].best;
       } else {
-        // 未进前 100：单独查自己的成绩并计算名次
         col.doc(myPid()).get().then(r => {
           const d = r.data || {};
+          if (isTime) {
+            const t = +d[field] || 0;
+            globalSelf.lv = +d.lv || 0; globalSelf.best = t;
+            if (t <= 0) return null;
+            return col.where({ [field]: _.lt(t) }).count();
+          }
           const lv = +d.lv || 0, best = +d.best || 0;
           globalSelf.lv = lv; globalSelf.best = best;
-          if (lv <= 0 || !best) return null;   // 没有达标成绩：不上榜
+          if (lv <= 0 || !best) return null;
           return Promise.all([
             col.where({ lv: _.gt(lv) }).count(),
             col.where({ lv: lv, best: _.lt(best || 999999) }).count(),
           ]);
         }).then(arr => {
           if (!arr) return;
-          const rank = (arr[0].total || 0) + (arr[1].total || 0) + 1;
+          const rank = Array.isArray(arr)
+            ? (arr[0].total || 0) + (arr[1].total || 0) + 1
+            : (arr.total || 0) + 1;
           globalSelf.rank = rank;
           globalSelf.percent = globalTotal ? Math.ceil(rank / globalTotal * 100) : 0;
         }).catch(() => {});
@@ -2356,16 +2393,27 @@ function fetchGlobalRank() {
     });
   } catch (e) { globalLoading = false; globalErr = '读取全服排行失败'; }
 }
+function postRankView(page) {
+  try {
+    const oc = wx.getOpenDataContext ? wx.getOpenDataContext() : null;
+    if (!oc) return;
+    oc.postMessage({ type: 'view', kind: rankKind, track: timeTrack, page: page || 0 });
+  } catch (e) {}
+}
 function enterRank() {
   screen = 'rank';
   if (rankTab === 'global') fetchGlobalRank();
+  else postRankView(friendPage);
   try {
     const oc = wx.getOpenDataContext ? wx.getOpenDataContext() : null;
     if (!oc) return;
     const sc = oc.canvas;
     const w = 764, h = 1040;
     if (sc.width !== w || sc.height !== h) { sc.width = w; sc.height = h; }
-    const post = () => oc.postMessage({ type: 'show', width: w, height: h, page: friendPage });
+    const post = () => oc.postMessage({
+      type: 'show', width: w, height: h, page: friendPage,
+      kind: rankKind, track: timeTrack,
+    });
     post();
     // 先把自己最新成绩传上去，再让开放数据域重新读取
     uploadLevelStats(() => { post(); setTimeout(() => { try { oc.postMessage({ type: 'refresh' }); } catch (e) {} }, 300); });
@@ -2378,209 +2426,106 @@ function drawRankUI() {
   fillRoundRect(px, py, pw, ph, 18, 'rgba(10,17,34,0.96)', '#2b3f6b', 1);
   const cx = UI_W / 2;
 
-  uiButton(cx - 160, 44, 155, 34, '好友排行榜', rankTab === 'friends', 'rank-tab', 'friends', { font: 13 });
-  uiButton(cx + 5, 44, 155, 34, '全服排行榜', rankTab === 'global', 'rank-tab', 'global', { font: 13 });
-  if (!profile.auth) {
-    uiButton(cx - 165, 88, 330, 26, '未授权 · 点击授权并上传成绩', true, 'rank-auth', null, { font: 12 });
-  } else {
-    textCentered((rankTab === 'global' ? '全服前 100 名' : '好友') + ' · 通关数优先 · 需在赛道标准时间内',
-      cx, 100, '11px sans-serif', '#8ea6cf');
+  uiButton(cx - 160, 34, 155, 30, '好友排行榜', rankTab === 'friends', 'rank-tab', 'friends', { font: 13 });
+  uiButton(cx + 5, 34, 155, 30, '全服排行榜', rankTab === 'global', 'rank-tab', 'global', { font: 13 });
+
+  uiButton(cx - 125, 70, 120, 28, '关卡榜', rankKind === 'level', 'rank-kind', 'level', { font: 12 });
+  uiButton(cx + 5, 70, 120, 28, '时间榜', rankKind === 'time', 'rank-kind', 'time', { font: 12 });
+
+  let listTop = 110;
+  if (rankKind === 'time') {
+    const tw = (pw - 32 - 18) / 4;
+    TIME_TRACKS.forEach((t, i) => {
+      uiButton(px + 16 + i * (tw + 6), 104, tw, 26, t[1], timeTrack === t[0], 'rank-time-track', t[0], { font: 11 });
+    });
+    listTop = 140;
   }
 
-  const rx = 24, ry = 116, rw = 382, rh = 430;
-  fillRoundRect(rx, ry, rw, rh, 12, 'rgba(8,14,28,0.6)', '#24365e', 1);
+  if (!profile.auth) {
+    uiButton(cx - 165, listTop, 330, 24, '未授权 · 点击授权并上传成绩', true, 'rank-auth', null, { font: 12 });
+    listTop += 30;
+  } else {
+    textCentered(rankKind === 'time'
+      ? '噩梦单人 · ' + (TIME_TRACKS.find(t => t[0] === timeTrack) || ['', ''])[1] + ' · 用时越短越靠前'
+      : (rankTab === 'global' ? '全服前 100 名 · 通关数优先' : '好友 · 通关数优先'),
+      cx, listTop + 14, '11px sans-serif', '#8ea6cf');
+    listTop += 24;
+  }
+
+  const rx = 24, rw = 382, rh = 330;
+  fillRoundRect(rx, listTop, rw, rh, 12, 'rgba(8,14,28,0.6)', '#24365e', 1);
+
+  const renderRow = (u, rank, y) => {
+    ctx.fillStyle = u.isMe ? 'rgba(108,208,255,0.14)' : (rank % 2 === 0 ? 'rgba(18,30,56,0.55)' : 'rgba(13,23,48,0.35)');
+    ctx.fillRect(rx + 4, y, rw - 8, 58);
+    ctx.textAlign = 'center'; ctx.font = 'bold 20px sans-serif';
+    ctx.fillStyle = rank === 1 ? '#ffd54a' : rank === 2 ? '#dfe8ff' : rank === 3 ? '#cd8b45' : '#7e97c4';
+    ctx.fillText(String(rank), rx + 24, y + 38);
+    const aim = avatarImg(u.avatarUrl);
+    const ar = 18, ax = rx + 42, ay = y + 11;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(ax + ar, ay + ar, ar, 0, TAU); ctx.closePath();
+    ctx.fillStyle = '#24365e'; ctx.fill();
+    if (aim && aim.width > 0) { ctx.clip(); ctx.drawImage(aim, ax, ay, ar * 2, ar * 2); }
+    ctx.restore();
+    drawRankRing(ax + ar, ay + ar, ar, rank);
+    ctx.textAlign = 'left'; ctx.font = 'bold 14px sans-serif';
+    ctx.fillStyle = u.isMe ? '#6cd0ff' : '#e8f0ff';
+    ctx.fillText((u.isMe ? u.name + '（我）' : u.name), rx + 90, y + 26);
+    ctx.font = '10px sans-serif'; ctx.fillStyle = '#8ea6cf';
+    ctx.fillText(rankKind === 'time'
+      ? (u.region || '未知地区')
+      : ('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : '')), rx + 90, y + 44);
+    ctx.textAlign = 'right'; ctx.font = 'bold 16px sans-serif';
+    ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#6cd0ff';
+    const val = rankKind === 'time' ? u['t_' + timeTrack] : u.best;
+    ctx.fillText(val ? fmtT(val) : '--:--', rx + rw - 12, y + 36);
+    ctx.textAlign = 'left';
+  };
 
   if (rankTab === 'friends') {
     let drew = false;
     try {
       const oc = wx.getOpenDataContext ? wx.getOpenDataContext() : null;
       if (oc && oc.canvas && oc.canvas.width > 0) {
-        ctx.drawImage(oc.canvas, rx, ry, rw, rh);
+        ctx.drawImage(oc.canvas, rx, listTop, rw, rh);
         drew = true;
       }
-    } catch (e) { /* 忽略 */ }
-    if (!drew) textCentered('排行榜需在小游戏真机环境中查看', cx, ry + rh / 2, '12px sans-serif', '#8ea6cf');
-    uiButton(rx + 4, 552, 84, 28, '上一页', false, 'rank-page', -1, { font: 12 });
-    uiButton(rx + rw - 88, 552, 84, 28, '下一页', false, 'rank-page', 1, { font: 12 });
+    } catch (e) {}
+    if (!drew) textCentered('排行榜需在小游戏真机环境中查看', cx, listTop + rh / 2, '12px sans-serif', '#8ea6cf');
   } else {
     if (globalErr) {
-      textCentered(globalErr, cx, ry + rh / 2, '12px sans-serif', '#ff8a8a');
+      textCentered(globalErr, cx, listTop + rh / 2, '12px sans-serif', '#ff8a8a');
     } else if (!globalRank.length) {
-      textCentered(globalLoading ? '正在读取全服排行…' : '还没有玩家上榜', cx, ry + rh / 2, '12px sans-serif', '#8ea6cf');
-      if (!globalLoading) textCentered('通关关卡后会自动上传成绩', cx, ry + rh / 2 + 22, '11px sans-serif', '#66809f');
+      textCentered(globalLoading ? '正在读取全服排行…' : '还没有玩家上榜', cx, listTop + rh / 2, '12px sans-serif', '#8ea6cf');
     } else {
       const pageCount = Math.max(1, Math.ceil(globalRank.length / GLOBAL_PAGE_SIZE));
       globalPage = clamp(globalPage, 0, pageCount - 1);
       const start = globalPage * GLOBAL_PAGE_SIZE;
-      const shown = globalRank.slice(start, start + GLOBAL_PAGE_SIZE);
-      const rowH = 76;
-      for (let i = 0; i < shown.length; i++) {
-        const u = shown[i], rank = start + i + 1, y = ry + 6 + i * rowH;
-        ctx.fillStyle = u.isMe ? 'rgba(108,208,255,0.14)' : (i % 2 === 0 ? 'rgba(18,30,56,0.55)' : 'rgba(13,23,48,0.35)');
-        ctx.fillRect(rx + 4, y, rw - 8, rowH - 6);
-        ctx.textAlign = 'center'; ctx.font = 'bold 22px sans-serif';
-        ctx.fillStyle = rank === 1 ? '#ffd54a' : rank === 2 ? '#dfe8ff' : rank === 3 ? '#cd8b45' : '#7e97c4';
-        ctx.fillText(String(rank), rx + 24, y + 46);
-        // 头像 + 前三名头像框
-        const aim = avatarImg(u.avatarUrl);
-        const ar = 20, ax = rx + 42, ay = y + 16;
-        ctx.save();
-        ctx.beginPath(); ctx.arc(ax + ar, ay + ar, ar, 0, TAU); ctx.closePath();
-        ctx.fillStyle = '#24365e'; ctx.fill();
-        if (aim && aim.width > 0) { ctx.clip(); ctx.drawImage(aim, ax, ay, ar * 2, ar * 2); }
-        ctx.restore();
-        drawRankRing(ax + ar, ay + ar, ar, rank);
-        ctx.textAlign = 'left'; ctx.font = 'bold 15px sans-serif';
-        ctx.fillStyle = u.isMe ? '#6cd0ff' : '#e8f0ff';
-        ctx.fillText(u.isMe ? u.name + '（我）' : u.name, rx + 92, y + 38);
-        ctx.font = '11px sans-serif'; ctx.fillStyle = '#8ea6cf';
-        ctx.fillText('已通关 ' + u.lv + ' 关' + (u.region ? ' · ' + u.region : ''), rx + 92, y + 58);
-        ctx.textAlign = 'right'; ctx.font = 'bold 16px sans-serif';
-        ctx.fillStyle = rank <= 3 ? RANK_RINGS[rank - 1] : '#6cd0ff';
-        ctx.fillText(u.best ? fmtT(u.best) : '--:--', rx + rw - 12, y + 42);
-        ctx.textAlign = 'left';
-      }
-      if (pageCount > 1) {
-        uiButton(rx + 4, 552, 84, 28, '上一页', false, 'rank-page', -1, { font: 12 });
-        textCentered((globalPage + 1) + ' / ' + pageCount, rx + rw / 2, 571, '11px sans-serif', '#8ea6cf');
-        uiButton(rx + rw - 88, 552, 84, 28, '下一页', false, 'rank-page', 1, { font: 12 });
-      }
+      globalRank.slice(start, start + GLOBAL_PAGE_SIZE).forEach((u, i) => {
+        renderRow(u, start + i + 1, listTop + 4 + i * 64);
+      });
     }
   }
+
+  uiButton(rx + 4, listTop + rh + 6, 84, 26, '上一页', false, 'rank-page', -1, { font: 12 });
+  uiButton(rx + rw - 88, listTop + rh + 6, 84, 26, '下一页', false, 'rank-page', 1, { font: 12 });
+  textCentered(rankKind === 'time' ? (globalRank.length ? '' : '需在噩梦难度下完成单人比赛') : '',
+    cx, listTop + rh + 50, '10px sans-serif', '#66809f');
 
   const cleared = Object.keys(levelProgress.best).length;
-  let fastest = 0;
-  for (const k in levelProgress.best) {
-    const t = +levelProgress.best[k] || 0;
-    if (t > 0 && (!fastest || t < fastest)) fastest = t;
-  }
   let selfLine;
-  if (rankTab === 'global') {
-    if (globalSelf.rank > 0) {
-      selfLine = '我：第 ' + globalSelf.rank + ' 名 · 前 ' + (globalSelf.percent || '--') + '% · 通关 '
-        + (globalSelf.lv || 0) + ' 关 · 最快 ' + (globalSelf.best ? fmtT(globalSelf.best) : '--:--')
-        + (globalSelf.inTop ? '' : '（未进前 100）');
-    } else {
-      selfLine = '我：已通关 ' + cleared + ' 关 · 最快 ' + (fastest ? fmtT(fastest) : '--:--') + '（暂无达标成绩）';
-    }
+  if (rankTab === 'global' && globalSelf.rank > 0) {
+    selfLine = '我：第 ' + globalSelf.rank + ' 名 · 前 ' + (globalSelf.percent || '--') + '% · '
+      + (rankKind === 'time' ? ('成绩 ' + (globalSelf.best ? fmtT(globalSelf.best) : '--:--')) : ('通关 ' + (globalSelf.lv || 0) + ' 关'))
+      + (globalSelf.inTop ? '' : '（未进前 100）');
   } else {
-    selfLine = '我：已通关 ' + cleared + ' 关 · 最快 ' + (fastest ? fmtT(fastest) : '--:--');
+    selfLine = '我：已通关 ' + cleared + ' 关';
   }
-  textCentered(selfLine, cx, 620, '10px sans-serif', '#7ec9a9');
+  textCentered(selfLine, cx, listTop + rh + 74, '10px sans-serif', '#7ec9a9');
 
-  uiButton(cx - 150, 638, 300, 34, '刷新', false, 'rank-refresh', null, { font: 13 });
-  uiButton(cx - 70, 686, 140, 36, '返回', false, 'rank-back', null, { font: 14 });
-  endUILayer();
-}
-
-/* ---------- 邀请好友界面 ---------- */
-function drawInviteUI() {
-  ctx.fillStyle = 'rgba(4,8,18,0.78)'; ctx.fillRect(0, 0, cw, ch);
-  beginUILayer(660);
-  const px = 14, py = 10, pw = 402, ph = 640;
-  fillRoundRect(px, py, pw, ph, 18, 'rgba(10,17,34,0.96)', '#2b3f6b', 1);
-  const cx = UI_W / 2;
-  const bx0 = px + 16, bwAll = pw - 32;
-  ctx.font = 'bold 24px sans-serif'; ctx.fillStyle = '#e8f0ff'; ctx.textAlign = 'center';
-  ctx.fillText('邀请好友', cx, 44);
-
-  uiButton(cx - 160, 58, 155, 34, '幽灵对战', rt.tab === 'ghost', 'rt-tab', 'ghost', { font: 13 });
-  uiButton(cx + 5, 58, 155, 34, '实时对战', rt.tab === 'realtime', 'rt-tab', 'realtime', { font: 13 });
-
-  if (rt.tab === 'realtime') {
-    const left = rtLeft();
-    textCentered(rt.status || '创建房间后分享给好友，最多 4 人同场竞速',
-      cx, 116, '12px sans-serif', rt.status ? '#ffd54a' : '#8ea6cf');
-    textCentered('今日剩余 ' + left + ' / ' + RT_DAILY_LIMIT + ' 局', cx, 138, '11px sans-serif', left ? '#7ec9a9' : '#ff8a8a');
-    if (rt.active && rt.roomCode) textCentered('房间号 ' + rt.roomCode + ' · 玩家 ' + rt.players.length + '/4', cx, 160, '12px sans-serif', '#6cd0ff');
-
-    // 玩家列表（自己可改名，他人只读）
-    textCentered('房间玩家（点击自己的名字可改名）', cx, 184, '11px sans-serif', '#7e97c4');
-    const shown = rt.players.slice(0, 4);
-    for (let i = 0; i < 4; i++) {
-      const y = 198 + i * 26;
-      const p = shown[i];
-      fillRoundRect(bx0, y, bwAll, 22, 7,
-        p && p.isMe ? 'rgba(108,208,255,0.16)' : 'rgba(13,23,48,0.9)',
-        p && p.isMe ? '#6cd0ff' : '#24365e', 1);
-      if (p) {
-        const aim = avatarImg(p.avatarUrl);
-        const ar = 8;
-        ctx.save();
-        ctx.beginPath(); ctx.arc(bx0 + 12 + ar, y + 11, ar, 0, TAU); ctx.closePath();
-        ctx.fillStyle = '#24365e'; ctx.fill();
-        if (aim && aim.width > 0) { ctx.clip(); ctx.drawImage(aim, bx0 + 12, y + 3, ar * 2, ar * 2); }
-        ctx.restore();
-      }
-      ctx.textAlign = 'left'; ctx.font = '12px sans-serif';
-      ctx.fillStyle = p ? (p.isMe ? '#6cd0ff' : '#dfe8ff') : '#4a5b7a';
-      ctx.fillText(p ? (p.name + (p.isMe ? '（我）' : '')) : '等待加入…', bx0 + 40, y + 15);
-      if (p && p.isMe) pushHit(bx0, y, bwAll, 22, 'rt-name');
-    }
-
-    // 房主可调 AI 数量
-    textCentered('AI 小球数量' + (rt.host ? '（房主设置）' : '（由房主设置）'), cx, 316, '11px sans-serif', '#7e97c4');
-    for (let i = 0; i <= 5; i++) {
-      const bw = (bwAll - 5 * 6) / 6;
-      const x = bx0 + i * (bw + 6);
-      uiButton(x, 328, bw, 30, String(i), rt.aiCount === i, rt.host ? 'rt-ai' : 'none', i, { font: 13 });
-    }
-
-    if (rt.active && rt.host) {
-      uiButton(cx - 150, 372, 300, 40, '分享房间卡给好友', false, 'rt-share', null, { radius: 10, font: 14 });
-      uiButton(cx - 150, 420, 300, 48, '开始对战 ▶', true, 'rt-start', null, { bold: true, font: 16, radius: 12 });
-      uiButton(cx - 150, 476, 300, 30, '换一条新赛道（重新建房）', false, 'rt-new', null, { radius: 10, font: 12 });
-      if (!rt.canStart) textCentered('至少 2 人加入后才能开始', cx, 524, '11px sans-serif', '#8ea6cf');
-    } else if (!rt.active) {
-      uiButton(cx - 150, 372, 300, 48, '创建房间并邀请好友', true, 'rt-create', null, { bold: true, font: 16, radius: 12 });
-      textCentered('最多 4 人，每日 ' + RT_DAILY_LIMIT + ' 局', cx, 434, '11px sans-serif', '#66809f');
-    } else {
-      textCentered('等待房主开始…', cx, 380, '12px sans-serif', '#8ea6cf');
-    }
-    uiButton(cx - 70, 552, 140, 38, '返回', false, 'invite-back', null, { font: 14 });
-    endUILayer();
-    return;
-  }
-
-  // ===== 幽灵对战 =====
-  const fromFriend = inviteTime > 0 || ghostSamples.length > 0;
-  textCentered(fromFriend ? '这是好友玩过的赛道 · 挑战好友成绩' : '选好参数后分享邀请卡，同一条赛道比用时',
-    cx, 116, '11px sans-serif', fromFriend ? '#ffd54a' : '#8ea6cf');
-
-  textCentered('赛道长度', cx, 142, '11px sans-serif', '#7e97c4');
-  const lens = [['short', '短 ≈40秒'], ['medium', '中 ≈1分30'], ['long', '长 ≈2分钟'], ['xl', '超长 ≈3分钟']];
-  const lw = (bwAll - 18) / 4;
-  lens.forEach((l, i) => uiButton(bx0 + i * (lw + 6), 154, lw, 30, l[1], lenKey === l[0], 'len', l[0], { font: 11 }));
-
-  textCentered('AI 难度', cx, 198, '11px sans-serif', '#7e97c4');
-  const ais = [['easy', '简单'], ['normal', '普通'], ['hard', '困难'], ['nightmare', '噩梦']];
-  const aw = (bwAll - 18) / 4;
-  ais.forEach((a, i) => uiButton(bx0 + i * (aw + 6), 210, aw, 30, a[1], diffKey === a[0], 'ai', a[0], { font: 11 }));
-
-  textCentered('小球数量', cx, 254, '11px sans-serif', '#7e97c4');
-  const step = bwAll / 10;
-  for (let i = 1; i <= 10; i++) {
-    const ccx = bx0 + step * (i - 0.5), ccy = 274;
-    const on = ballCount === i;
-    ctx.beginPath(); ctx.arc(ccx, ccy, 13, 0, TAU);
-    ctx.fillStyle = on ? 'rgba(28,58,110,0.95)' : 'rgba(13,23,48,0.95)'; ctx.fill();
-    ctx.strokeStyle = on ? '#6cd0ff' : '#33508a'; ctx.lineWidth = on ? 2 : 1; ctx.stroke();
-    ctx.font = '12px sans-serif'; ctx.fillStyle = on ? '#fff' : '#9fb6df';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(String(i), ccx, ccy + 1);
-    ctx.textBaseline = 'alphabetic';
-    pushHit(ccx - 15, ccy - 15, 30, 30, 'count', i);
-  }
-
-  if (inviteTime > 0) textCentered('好友成绩：' + fmtT(inviteTime), cx, 308, '12px sans-serif', '#6cd0ff');
-  else if (inviteLastTime > 0) textCentered('我的成绩：' + fmtT(inviteLastTime), cx, 308, '12px sans-serif', '#6cd0ff');
-  else textCentered(LENGTHS[lenKey].label + ' · ' + AILVLS[diffKey].label + ' · ' + ballCount + ' 颗球', cx, 308, '12px sans-serif', '#ffe9a8');
-  if (ghostSamples.length) textCentered('好友幽灵已就位 · 比赛中会和它一起跑', cx, 328, '11px sans-serif', '#7ec9a9');
-
-  uiButton(cx - 150, 348, 300, 48, '开始挑战 ▶', true, 'start-invite', null, { bold: true, font: 17, radius: 12 });
-  uiButton(cx - 150, 404, 300, 40, '分享邀请卡给好友', false, 'share-invite', null, { radius: 10, font: 14 });
-  uiButton(cx - 150, 452, 300, 32, '换一条新赛道', false, 'new-invite', null, { radius: 10, font: 12 });
-  uiButton(cx - 70, 496, 140, 38, '返回', false, 'invite-back', null, { font: 14 });
+  uiButton(cx - 150, listTop + rh + 92, 300, 30, '刷新', false, 'rank-refresh', null, { font: 13 });
+  uiButton(cx - 70, listTop + rh + 132, 140, 32, '返回', false, 'rank-back', null, { font: 14 });
   endUILayer();
 }
 
@@ -2601,8 +2546,7 @@ function drawResultsUI() {
   ctx.fillText('名次', px + 26, top);
   ctx.fillText('选手', px + 86, top);
   ctx.textAlign = 'right';
-  ctx.fillText('用时', px + pw - 90, top);
-  ctx.fillText('落坑', px + pw - 30, top);
+  ctx.fillText('用时', px + pw - 30, top);
   ctx.strokeStyle = '#2b3f6b'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(px + 22, top + 8); ctx.lineTo(px + pw - 22, top + 8); ctx.stroke();
   const rowH = st.length > 6 ? 27 : 34;
@@ -2619,8 +2563,7 @@ function drawResultsUI() {
     ctx.fillStyle = me ? '#ffe9a8' : '#c3d3ef';
     ctx.fillText(b.name, px + 104, y);
     ctx.textAlign = 'right';
-    ctx.fillText(b.finished ? fmtT(b.finishTime) : '未完赛', px + pw - 90, y);
-    ctx.fillText(String(b.falls), px + pw - 30, y);
+    ctx.fillText(b.finished ? fmtT(b.finishTime) : '未完赛', px + pw - 30, y);
   });
   ctx.textAlign = 'center';
   const by = top + 34 + Math.min(st.length, 10) * rowH + 20;
@@ -2889,12 +2832,17 @@ function handleUIHit(h, x, y) {
     case 'rank-tab':
       rankTab = h.data; globalPage = 0; friendPage = 0;
       if (rankTab === 'global') fetchGlobalRank();
-      else {
-        try {
-          const oc = wx.getOpenDataContext && wx.getOpenDataContext();
-          if (oc) oc.postMessage({ type: 'page', page: 0 });
-        } catch (e) {}
-      }
+      else postRankView(0);
+      return true;
+    case 'rank-kind':
+      rankKind = h.data; globalPage = 0; friendPage = 0;
+      if (rankTab === 'global') fetchGlobalRank();
+      else postRankView(0);
+      return true;
+    case 'rank-time-track':
+      timeTrack = h.data; globalPage = 0; friendPage = 0;
+      if (rankTab === 'global') fetchGlobalRank();
+      else postRankView(0);
       return true;
     case 'rank-page':
       if (rankTab === 'global') {
@@ -2902,10 +2850,7 @@ function handleUIHit(h, x, y) {
         globalPage = clamp(globalPage + (+h.data || 0), 0, pc - 1);
       } else {
         friendPage = Math.max(0, friendPage + (+h.data || 0));
-        try {
-          const oc = wx.getOpenDataContext && wx.getOpenDataContext();
-          if (oc) oc.postMessage({ type: 'page', page: friendPage });
-        } catch (e) {}
+        postRankView(friendPage);
       }
       return true;
     case 'rank-refresh':
