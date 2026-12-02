@@ -99,7 +99,7 @@
       <div class="rowlbl">观赛画面</div>
       <div class="diffrow">
         <button class="diff screen on" data-screen="1">单屏</button>
-        <button class="diff screen" data-screen="2">双屏 · 空格交替切屏</button>
+        <button class="diff screen" data-screen="2">双屏 · 左屏榜首 · 空格切右屏</button>
       </div>
     </div>
     <div class="rowlbl">赛道长度</div>
@@ -486,7 +486,12 @@ function advanceScreen(s){
 function syncLeader(){                        // 双屏观赛：左屏固定榜首（换人自动跟随）
   if(!(mode==='spectate'&&spectateSplit)) return;
   const lead=standings()[0];
+  if(!lead) return;
   if(players[0]!==lead){ players[0]=lead; players[0]._camY=null; }
+  if(!players[1]||players[1]===players[0]){   // 右屏不能和左屏看同一颗
+    const other=balls.find(b=>b!==players[0]);
+    if(other){ players[1]=other; other._camY=null; }
+  }
 }
 function updateScreenRow(){
   $('screenRowWrap').classList.toggle('hidden',mode!=='spectate');
@@ -828,7 +833,9 @@ function makeBalls(){
   if(mode==='spectate'){
     for(let i=0;i<n;i++)
       balls.push(mkBall(false,-1,roster[i].name,roster[i].color,0.93+jr()*0.06,i,n,jr));
-    players=[balls[0]];
+    // 双屏观赛需要两路视角：左屏 players[0] 固定榜首，右屏 players[1] 用空格/数字切换。
+    // 之前只放了 players[0]，右屏没有可跟随的球，所以按空格没反应、右屏也定住不动。
+    players=[balls[0], balls.length>1?balls[1]:balls[0]];
     return balls;
   }
   const arr=activeDiff().ai, lo=arr[0], hi=arr[arr.length-1];
@@ -1292,6 +1299,7 @@ function renderResults(final){
     `<td>${b.finished?fmtT(b.finishTime):'未完赛'}</td><td>${b.falls}</td></tr>`).join('');
   if(final){
     resultsFinal=true;state='results';
+    resetNames();                 // 玩完一局后，自己定的名字重置回初始
     const winner=st[0];
     let note;
     if(mode==='spectate'){
@@ -1434,6 +1442,12 @@ function buildNameGrid(){
 }
 function refreshNameGrid(){
   document.querySelectorAll('#nameGrid .namecell').forEach((c,i)=>c.classList.toggle('off',i>=ballCount));
+}
+// 一局结束后：自定义的选手名字恢复成初始名字
+function resetNames(){
+  customNames=BALL_POOL.map(e=>e.name);
+  saveRoster();
+  buildNameGrid();
 }
 $('menu').addEventListener('click',e=>{
   const btn=e.target.closest('.diff');
